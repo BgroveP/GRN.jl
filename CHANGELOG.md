@@ -147,6 +147,12 @@
 
 ### Changed
 
+- Documentation build fixed: `docs/Project.toml` listed Documenter with a
+  wrong UUID, so the docs environment could not be installed and the
+  Documenter workflow failed on every run. `docs/make.jl` now checks only
+  exported docstrings (`checkdocs = :exports`), has a new API page
+  (`docs/src/api.md`, `@autodocs` of the exported names), and points to
+  the renamed repository `BgroveP/GRN.jl` (`docs/`)
 - `[compat]` entries for the standard libraries `LinearAlgebra`, `Printf`,
   `Random`, and `Statistics` relaxed to `"1"`. They were `1.12.0`,
   `1.11.0`, `1.11.0`, and `1.11.1`, which tied them to newer Julia
