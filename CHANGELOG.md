@@ -14,6 +14,10 @@
   files are streamed with one `Int32` counter per possible edge, so
   unfinished files can be used. Groups without a spike-and-slab prior are
   skipped with a warning. Exported (`src/postanalysis.jl`, `src/GRN.jl`)
+- README example for plotting the network from `summarize` with Graphs.jl
+  and GraphMakie.jl (whole network, and the neighbourhood of one gene), and
+  for exporting it to Cytoscape or Gephi. Tested with Graphs 1.15.0,
+  GraphMakie 0.6.6, CairoMakie 0.15.17; no new dependency (`README.md`)
 
 - `grn(path, Y, M, chain; X, priors, outpath=path, overwrite=false)`, a
   method of `grn` with the output folder as first argument, continues an
