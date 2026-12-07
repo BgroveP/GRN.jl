@@ -4,6 +4,17 @@
 
 ### Added
 
+- `summarize(path; threshold=0.5, genes, markers, outfile)` — reads an
+  output folder and returns the inferred regulatory network as an edge
+  list without effect sizes: a NamedTuple `(regulator, target, type, pip)`
+  with every gene-gene and marker-gene edge whose posterior inclusion
+  probability is above `threshold` (default 0.5, the median probability
+  model), sorted by decreasing PIP. Optional gene and marker names
+  (default `G1…`, `M1…`) and an optional tab-separated edge file. Effects
+  files are streamed with one `Int32` counter per possible edge, so
+  unfinished files can be used. Groups without a spike-and-slab prior are
+  skipped with a warning. Exported (`src/postanalysis.jl`, `src/GRN.jl`)
+
 - `grn(path, Y, M, chain; X, priors, outpath=path, overwrite=false)`, a
   method of `grn` with the output folder as first argument, continues an
   analysis from the last iteration stored in that folder.

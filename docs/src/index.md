@@ -31,6 +31,12 @@ Use the functions in `GRN.postanalysis` (`accuracy`, `posterior_mean`,
 `posterior_inclusion_probability`, `derive_indicator`) to summarize the
 sampled output files.
 
+`summarize(path; threshold=0.5)` returns the inferred regulatory network of
+an analysis as a list of edges (regulator, target, type, PIP) without
+effect sizes: the gene-gene and marker-gene effects with a posterior
+inclusion probability above `threshold`. It needs the spike-and-slab prior,
+and can also write the edges to a file (`outfile`).
+
 `preliminary_posterior(path)` returns the posterior mean, PIP, and number of
 complete iterations from an output file of an analysis that is still running
 or was stopped, ignoring a last row that was cut off mid-write.

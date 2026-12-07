@@ -982,6 +982,75 @@ end
         @test rhat(paths, 2) ≈ rhat(hcat(V[1:250, 2] .+ 1, V[1:250, 2] .+ 2)) rtol = 1e-9
     end
 
+    @testset "Network summary" begin
+        testdir = mktempdir()
+        sim = GRN.simulate(n=200, m=5, u=10, seed=3)
+        out = joinpath(testdir, "ss")
+        grn(sim.Y, sim.M, 200:5:400, outpath=out)
+
+        # Edges are exactly the effects with PIP above the threshold
+        pipG = GRN.posterior_inclusion_probability(joinpath(out, "G_effects.tsv.gz"))
+        pipQ = GRN.posterior_inclusion_probability(joinpath(out, "Q_effects.tsv.gz"))
+        expected = Tuple{String, String, Symbol, Float64}[]
+        for (pip, npred, prefix, type) in ((pipG, 5, "G", :gene), (pipQ, 10, "M", :marker))
+            for j in eachindex(pip)
+                pip[j] > 0.5 || continue
+                c, q = divrem(j - 1, npred) .+ 1
+                push!(expected, ("$prefix$q", "G$c", type, pip[j]))
+            end
+        end
+        net = summarize(out)
+        @test keys(net) == (:regulator, :target, :type, :pip)
+        @test !isempty(net.pip)
+        @test issorted(net.pip; rev=true)
+        @test sort(collect(zip(net...))) == sort(expected)
+        @test all(net.regulator[k] != net.target[k] for k in eachindex(net.pip) if net.type[k] === :gene)
+
+        # Threshold 0: every edge included in at least one iteration
+        @test length(summarize(out; threshold=0.0).pip) == count(>(0), pipG) + count(>(0), pipQ)
+
+        # Names and the edge list file
+        gn = ["gene_$c" for c in 'a':'e']
+        mn = ["snp$i" for i in 1:10]
+        f = joinpath(testdir, "network.tsv")
+        named = summarize(out; genes=gn, markers=mn, outfile=f)
+        @test named.pip == net.pip
+        @test named.target == [gn[parse(Int, t[2:end])] for t in net.target]
+        lines = readlines(f)
+        @test lines[1] == "regulator\ttarget\ttype\tpip"
+        @test length(lines) == length(net.pip) + 1
+        @test split(lines[2], '\t')[1:3] == [named.regulator[1], named.target[1], string(named.type[1])]
+        @test parse(Float64, split(lines[2], '\t')[4]) ≈ named.pip[1]
+
+        # Binary output
+        outb = joinpath(testdir, "bin")
+        grn(sim.Y, sim.M, 200:5:400, outpath=outb, format=:bin)
+        netb = summarize(outb)
+        pipGb = GRN.posterior_inclusion_probability(joinpath(outb, "G_effects.bin.gz"))
+        @test count(==(:gene), netb.type) == count(>(0.5), pipGb)
+        @test sort(netb.pip[netb.type .=== :gene]) ≈ sort(filter(>(0.5), pipGb))
+
+        # Analysis without markers: gene edges only
+        outn = joinpath(testdir, "nomarkers")
+        grn(sim.Y, 200:5:300, outpath=outn)
+        @test all(==(:gene), summarize(outn).type)
+
+        # Groups without a spike-and-slab prior are skipped with a warning
+        outr = joinpath(testdir, "ridgeQ")
+        grn(sim.Y, sim.M, 200:5:300, outpath=outr, priors=(Qprior=Ridge(),))
+        netr = @test_logs (:warn, r"marker-gene effects") summarize(outr)
+        @test all(==(:gene), netr.type)
+        outrr = joinpath(testdir, "ridge")
+        grn(sim.Y, sim.M, 200:5:300, outpath=outrr, priors=(Gprior=Ridge(), Qprior=Laplace()))
+        @test_logs (:warn,) (:warn,) @test_throws ArgumentError summarize(outrr)
+
+        # Input checks
+        @test_throws ArgumentError summarize(joinpath(testdir, "none"))
+        @test_throws ArgumentError summarize(out; threshold=1.0)
+        @test_throws DimensionMismatch summarize(out; genes=gn[1:4])
+        @test_throws DimensionMismatch summarize(out; markers=mn[1:3])
+    end
+
     @testset "Continue an analysis" begin
         testdir = mktempdir()
         sim = GRN.simulate(n=200, m=5, u=10, seed=1, effect_sd=0.8, noise_sd=0.25)
