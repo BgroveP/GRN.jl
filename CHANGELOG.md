@@ -143,6 +143,11 @@
 
 ### Changed
 
+- `[compat]` entries for the standard libraries `LinearAlgebra`, `Printf`,
+  `Random`, and `Statistics` relaxed to `"1"`. They were `1.12.0`,
+  `1.11.0`, `1.11.0`, and `1.11.1`, which tied them to newer Julia
+  versions and made the package uninstallable on Julia 1.10 and 1.11,
+  despite `julia = "1.10.10"` (`Project.toml`)
 - `grn()` setup and sampling loop moved into `_setup` and `_run_chain!`,
   shared by new and continued analyses; behavior unchanged (`src/estimate.jl`)
 - **Breaking:** `X` can no longer be `nothing` in `grn()` and
