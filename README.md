@@ -99,6 +99,25 @@ supplied, files are prefixed with `G_` for gene-gene effects and `Q_` for
 marker-gene effects (for example `G_effects.tsv` and `Q_effects.tsv`); without
 genotype data only the `G_` and base files are created.
 
+### The inferred network
+
+`summarize` reads an output folder and returns the regulatory network as a
+list of edges, without effect sizes: every regulator (gene or marker) →
+target gene edge whose posterior inclusion probability (PIP) is above
+`threshold` (default 0.5, the median probability model). The PIP is the
+share of stored iterations in which the effect is non-zero, so it needs the
+spike-and-slab prior; effect groups with `Ridge` or `Laplace` priors are
+skipped with a warning.
+
+```julia
+net = summarize("grn_example")                 # (regulator, target, type, pip), strongest first
+net = summarize("grn_example"; threshold = 0.9, genes = genenames, markers = snpnames,
+                outfile = "network.tsv")       # also write the edges to a file
+```
+
+Genes and markers are named `G1`, `G2`, … and `M1`, `M2`, … unless names are
+given. The files are streamed, so this also works on a running analysis.
+
 ### Preliminary results
 
 `preliminary_posterior` summarizes an output file while the analysis is still
@@ -143,5 +162,19 @@ ess(["run1/G_pi.bin", "run2/G_pi.bin"], 4)        # two independent chains
 ess(preliminary_column("grn_example/G_effects.tsv.gz", 12) .!= 0; kind=:basic)  # inclusion indicator
 ```
 
-`MCMCDiagnosticTools` also exports `ess`; if both packages are loaded, call
-`GRN.ess`.
+By default the autocorrelations are summed until they die out, as in Stan.
+`ess(...; maxlag = 250)` stops at lag 250 and reproduces `MCMCChains.ess`,
+which gives a higher, over-optimistic ESS for very slowly mixing chains.
+
+`rhat` computes the split R-hat, by default the rank-normalized version of
+Vehtari et al. (2021), the same as `MCMCChains.rhat`. Values below 1.01
+indicate convergence. R-hat is most informative across independent chains
+(runs with different seeds):
+
+```julia
+rhat(["run1/G_pi.tsv.gz", "run2/G_pi.tsv.gz"], 1:m)   # every gene's pi
+rhat("grn_example/base_residual_variance.tsv.gz", 3)   # one chain, split in half
+```
+
+`MCMCDiagnosticTools` and `MCMCChains` also export `ess` and `rhat`; if both
+packages are loaded, call `GRN.ess` and `GRN.rhat`.

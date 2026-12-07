@@ -844,6 +844,22 @@ end
         @test ess(x; kind=:tail) ≈ 372.493765673391 rtol = 1e-10
         @test ess(x; kind=:basic) ≈ 131.37705984571465 rtol = 1e-10
 
+        # Lag limit: reference values from MCMCDiagnosticTools.ess(...; maxlag)
+        # (v0.3.20) on slowly mixing deterministic chains; maxlag=250 is the
+        # default of MCMCDiagnosticTools.ess and MCMCChains.ess
+        ts = 1:3001
+        s = hcat(sin.(0.004 .* ts) .+ 0.3 .* cos.(37.0 .* ts),
+            cos.(0.005 .* ts) .+ 0.3 .* sin.(41.0 .* ts))
+        @test ess(s; maxlag=250) ≈ 20.194857057094104 rtol = 1e-10
+        @test ess(s; kind=:tail, maxlag=250) ≈ 715.1838225128554 rtol = 1e-10
+        @test ess(s; kind=:basic, maxlag=250) ≈ 17.289704966037764 rtol = 1e-10
+        @test ess(s; maxlag=5) ≈ 884.250571352524 rtol = 1e-10
+        @test ess(s; kind=:tail, maxlag=5) ≈ 2196.2437533254597 rtol = 1e-10
+        @test ess(s; kind=:basic, maxlag=5) ≈ 814.262270913191 rtol = 1e-10
+        @test ess(s) < ess(s; maxlag=250)                # the limit is optimistic
+        @test ess(x; maxlag=10^6) == ess(x)              # no effect beyond the chain
+        @test_throws ArgumentError ess(x; maxlag=0)
+
         # Independent draws: ESS close to the number of draws
         rng = Xoshiro(21)
         iid = randn(rng, 4000, 4)
@@ -893,6 +909,146 @@ end
         @test ess(paths[1], 3) == ess(V[:, 3] .+ 1)
         @test ess(paths[1], [3, 5]; kind=:tail) == [ess(V[:, c] .+ 1; kind=:tail) for c in (3, 5)]
         @test ess(paths, 2) == ess(hcat(V[1:250, 2] .+ 1, V[1:250, 2] .+ 2))
+        @test ess(paths[1], 3; maxlag=3) == ess(V[:, 3] .+ 1; maxlag=3)
+    end
+
+    @testset "R-hat" begin
+        # Reference values from MCMCDiagnosticTools.rhat (v0.3.20, the
+        # function behind MCMCChains.rhat) on deterministic inputs: two
+        # chains with ties at zero, and three chains of different scale
+        t = 1:301
+        x = hcat(sin.(0.3 .* t) .+ 0.5 .* cos.(37.0 .* t),
+            cos.(0.25 .* t) .+ 0.5 .* sin.(41.0 .* t) .+ 0.1)
+        x[x .< -0.6] .= 0.0
+        @test rhat(x) ≈ 0.9991656027271433 rtol = 1e-12
+        @test rhat(x; kind=:bulk) ≈ 0.9968853544984257 rtol = 1e-12
+        @test rhat(x; kind=:tail) ≈ 0.9991656027271433 rtol = 1e-12
+        @test rhat(x; kind=:basic) ≈ 0.9970978910512872 rtol = 1e-12
+        y = hcat(sin.(0.3 .* t) .+ 0.5 .* cos.(37.0 .* t),
+            3.0 .* (cos.(0.25 .* t) .+ 0.5 .* sin.(41.0 .* t)),
+            sin.(0.2 .* t) .+ 0.4)
+        @test rhat(y) ≈ 1.2277480864376 rtol = 1e-12
+        @test rhat(y; kind=:bulk) ≈ 1.0099454879328589 rtol = 1e-12
+        @test rhat(y; kind=:tail) ≈ 1.2277480864376 rtol = 1e-12
+        @test rhat(y; kind=:basic) ≈ 1.0079527916683324 rtol = 1e-12
+
+        # Independent draws: R-hat close to 1
+        rng = Xoshiro(22)
+        iid = randn(rng, 2000, 4)
+        @test all(k -> abs(rhat(iid; kind=k) - 1.0) < 0.01, (:rank, :bulk, :tail, :basic))
+
+        # Chains that disagree: location shows in bulk, spread in tail
+        shifted = hcat(randn(rng, 1000), randn(rng, 1000) .+ 1.0)
+        @test rhat(shifted; kind=:bulk) > 1.1
+        @test rhat(shifted; kind=:tail) < 1.02
+        spread = hcat(randn(rng, 1000), 4.0 .* randn(rng, 1000))
+        @test rhat(spread; kind=:bulk) < 1.02
+        @test rhat(spread; kind=:tail) > 1.1
+        @test rhat(spread) == rhat(spread; kind=:tail)
+
+        # Bulk R-hat is rank based: invariant to monotone transformations
+        # (tail R-hat is not, since folding around the median is not)
+        @test rhat(exp.(iid); kind=:bulk) ≈ rhat(iid; kind=:bulk)
+
+        # A single drifting chain has a high R-hat because the chain is split
+        drift = collect(range(0, 10, length=2000)) .+ 0.1 .* randn(rng, 2000)
+        @test rhat(drift) > 1.5
+
+        # Vector input, undefined cases
+        @test rhat(iid[:, 1]) == rhat(reshape(iid[:, 1], :, 1))
+        @test isnan(rhat(zeros(100, 2)))                 # constant
+        @test isnan(rhat(randn(rng, 3, 2)))              # too short
+        @test isnan(rhat([1.0 2.0; NaN 4.0; 5.0 7.0; 2.0 9.0; 3.0 3.0]))
+        @test_throws ArgumentError rhat(iid; kind=:foo)
+
+        # From files, one or several chains
+        testdir = mktempdir()
+        V = randn(rng, 300, 6)
+        paths = String[]
+        for (k, nr) in enumerate((300, 250))           # second chain is shorter
+            out = joinpath(testdir, "chain$k")
+            vals = zeros(6)
+            files = GRN.makeout(out, (x=vals,); compress=true, format=:tsv)
+            for r in 1:nr
+                vals .= V[r, :] .+ k
+                GRN.write_output(files[1])
+            end
+            GRN.close_outputs(files)
+            push!(paths, joinpath(out, "x.tsv.gz"))
+        end
+        @test rhat(paths[1], 3) ≈ rhat(V[:, 3] .+ 1) rtol = 1e-9
+        @test rhat(paths[1], [3, 5]; kind=:bulk) ≈
+              [rhat(V[:, c] .+ 1; kind=:bulk) for c in (3, 5)] rtol = 1e-9
+        @test rhat(paths, 2) ≈ rhat(hcat(V[1:250, 2] .+ 1, V[1:250, 2] .+ 2)) rtol = 1e-9
+    end
+
+    @testset "Network summary" begin
+        testdir = mktempdir()
+        sim = GRN.simulate(n=200, m=5, u=10, seed=3)
+        out = joinpath(testdir, "ss")
+        grn(sim.Y, sim.M, 200:5:400, outpath=out)
+
+        # Edges are exactly the effects with PIP above the threshold
+        pipG = GRN.posterior_inclusion_probability(joinpath(out, "G_effects.tsv.gz"))
+        pipQ = GRN.posterior_inclusion_probability(joinpath(out, "Q_effects.tsv.gz"))
+        expected = Tuple{String, String, Symbol, Float64}[]
+        for (pip, npred, prefix, type) in ((pipG, 5, "G", :gene), (pipQ, 10, "M", :marker))
+            for j in eachindex(pip)
+                pip[j] > 0.5 || continue
+                c, q = divrem(j - 1, npred) .+ 1
+                push!(expected, ("$prefix$q", "G$c", type, pip[j]))
+            end
+        end
+        net = summarize(out)
+        @test keys(net) == (:regulator, :target, :type, :pip)
+        @test !isempty(net.pip)
+        @test issorted(net.pip; rev=true)
+        @test sort(collect(zip(net...))) == sort(expected)
+        @test all(net.regulator[k] != net.target[k] for k in eachindex(net.pip) if net.type[k] === :gene)
+
+        # Threshold 0: every edge included in at least one iteration
+        @test length(summarize(out; threshold=0.0).pip) == count(>(0), pipG) + count(>(0), pipQ)
+
+        # Names and the edge list file
+        gn = ["gene_$c" for c in 'a':'e']
+        mn = ["snp$i" for i in 1:10]
+        f = joinpath(testdir, "network.tsv")
+        named = summarize(out; genes=gn, markers=mn, outfile=f)
+        @test named.pip == net.pip
+        @test named.target == [gn[parse(Int, t[2:end])] for t in net.target]
+        lines = readlines(f)
+        @test lines[1] == "regulator\ttarget\ttype\tpip"
+        @test length(lines) == length(net.pip) + 1
+        @test split(lines[2], '\t')[1:3] == [named.regulator[1], named.target[1], string(named.type[1])]
+        @test parse(Float64, split(lines[2], '\t')[4]) ≈ named.pip[1]
+
+        # Binary output
+        outb = joinpath(testdir, "bin")
+        grn(sim.Y, sim.M, 200:5:400, outpath=outb, format=:bin)
+        netb = summarize(outb)
+        pipGb = GRN.posterior_inclusion_probability(joinpath(outb, "G_effects.bin.gz"))
+        @test count(==(:gene), netb.type) == count(>(0.5), pipGb)
+        @test sort(netb.pip[netb.type .=== :gene]) ≈ sort(filter(>(0.5), pipGb))
+
+        # Analysis without markers: gene edges only
+        outn = joinpath(testdir, "nomarkers")
+        grn(sim.Y, 200:5:300, outpath=outn)
+        @test all(==(:gene), summarize(outn).type)
+
+        # Groups without a spike-and-slab prior are skipped with a warning
+        outr = joinpath(testdir, "ridgeQ")
+        grn(sim.Y, sim.M, 200:5:300, outpath=outr, priors=(Qprior=Ridge(),))
+        netr = @test_logs (:warn, r"marker-gene effects") summarize(outr)
+        @test all(==(:gene), netr.type)
+        outrr = joinpath(testdir, "ridge")
+        grn(sim.Y, sim.M, 200:5:300, outpath=outrr, priors=(Gprior=Ridge(), Qprior=Laplace()))
+        @test_logs (:warn,) (:warn,) @test_throws ArgumentError summarize(outrr)
+
+        # Input checks
+        @test_throws ArgumentError summarize(joinpath(testdir, "none"))
+        @test_throws ArgumentError summarize(out; threshold=1.0)
+        @test_throws DimensionMismatch summarize(out; genes=gn[1:4])
+        @test_throws DimensionMismatch summarize(out; markers=mn[1:3])
     end
 
     @testset "Continue an analysis" begin

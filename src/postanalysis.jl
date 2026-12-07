@@ -717,3 +717,175 @@ function derive_indicator(effects_path::AbstractString; threshold::Float64=0.5, 
     pip = posterior_inclusion_probability(effects_path; delim=delim)
     return pip .> threshold
 end
+
+# --- Network summary ---
+
+"""
+    _nonzero_counts(path, delim)
+
+Count the non-zero values per column of an output file in one streaming
+pass over its complete rows. Returns `(counts, nrows)`. Memory use is one
+row of values plus one `Int32` counter per column.
+"""
+function _nonzero_counts(path::AbstractString, delim::Char)::Tuple{Vector{Int32}, Int}
+    counts = Int32[]
+    nrows = _scan_rows(path, delim, nothing) do row
+        if isempty(counts)
+            resize!(counts, length(row))
+            fill!(counts, Int32(0))
+        end
+        @inbounds for i in eachindex(row)
+            row[i] != 0.0 && (counts[i] += Int32(1))
+        end
+        return nothing
+    end
+    return counts, nrows
+end
+
+"""
+    _collect_edges!(edges, counts, nrows, npred, threshold, type, predlabels, genelabels)
+
+Append the edges with a posterior inclusion probability above `threshold`
+to `edges`. Column `(c - 1) * npred + q` of an effects file holds the effect
+of predictor `q` on gene `c`, so predictor `q` is the regulator and gene `c`
+the target.
+"""
+function _collect_edges!(edges::NamedTuple, counts::Vector{Int32}, nrows::Int,
+    npred::Int, threshold::Float64, type::Symbol,
+    predlabels::Vector{String}, genelabels::Vector{String})::Nothing
+    for j in eachindex(counts)
+        pip = counts[j] / nrows
+        pip > threshold || continue
+        c, q = divrem(j - 1, npred) .+ 1
+        push!(edges.regulator, predlabels[q])
+        push!(edges.target, genelabels[c])
+        push!(edges.type, type)
+        push!(edges.pip, pip)
+    end
+    return nothing
+end
+
+"""
+    _labels(names, n, prefix, what)
+
+Labels for `n` genes or markers: the given `names` as strings, or
+`prefix * i` for `i` in `1:n` when `names === nothing`.
+"""
+function _labels(names::Union{Nothing, AbstractVector}, n::Int, prefix::String,
+    what::String)::Vector{String}
+    names === nothing && return ["$prefix$i" for i in 1:n]
+    length(names) == n || throw(DimensionMismatch(
+        "$(length(names)) $what names given, but the analysis has $n $what"))
+    return string.(names)
+end
+
+"""
+    summarize(path; threshold=0.5, genes=nothing, markers=nothing, outfile=nothing, delim='\\t')
+
+Read the output folder `path` of a `grn` analysis and return the inferred
+regulatory network as a list of edges, without effect sizes. An edge from a
+regulator (a gene or a marker) to a target gene is included when its
+posterior inclusion probability (PIP) — the share of stored iterations in
+which the effect is non-zero — is above `threshold`. The default 0.5 gives
+the median probability model (Barbieri and Berger 2004, Annals of
+Statistics 32(3), 870-897).
+
+The PIP is only defined for effect groups with a spike-and-slab prior
+(`SpikeSlab`, the default), since `Ridge` and `Laplace` effects are never
+exactly zero. Groups with another prior are skipped with a warning, and an
+error is raised if no group has a spike-and-slab prior.
+
+The effects files are streamed, so memory use is one row of the file plus a
+counter per possible edge. Unfinished files of a running or interrupted
+analysis can be used; only complete iterations are counted.
+
+# Arguments
+ - `path`:      The output folder of the analysis                                           (String)
+ - `threshold`: Minimum PIP (exclusive) for an edge to be included                          (Float64)
+ - `genes`:     Gene names, in the order of the columns of `Y`. Defaults to
+                `G1`, `G2`, …                                                               (AbstractVector)
+ - `markers`:   Marker names, in the order of the columns of `M`. Defaults to
+                `M1`, `M2`, …                                                               (AbstractVector)
+ - `outfile`:   If given, the edges are also written to this file as tab-separated
+                text with a header line                                                     (String)
+ - `delim`:     The delimiter of text output files                                          (Char)
+
+# Returns
+A NamedTuple of equal-length vectors, one entry per edge, sorted by
+decreasing PIP:
+ - `regulator`: the regulating gene or marker                                               (Vector{String})
+ - `target`:    the regulated gene                                                          (Vector{String})
+ - `type`:      `:gene` for gene-gene edges, `:marker` for marker-gene edges                (Vector{Symbol})
+ - `pip`:       the posterior inclusion probability of the edge                             (Vector{Float64})
+
+# Example
+```julia
+net = summarize("grn_example")
+net = summarize("grn_example"; threshold=0.9, genes=genenames, outfile="network.tsv")
+```
+"""
+function summarize(path::AbstractString; threshold::Real=0.5,
+    genes::Union{Nothing, AbstractVector}=nothing,
+    markers::Union{Nothing, AbstractVector}=nothing,
+    outfile::Union{Nothing, AbstractString}=nothing,
+    delim::Char='\t')::NamedTuple
+    isdir(path) || throw(ArgumentError("No output directory at $path"))
+    0.0 <= threshold < 1.0 || throw(ArgumentError(
+        "threshold must be in [0, 1), got $threshold"))
+    ext = _output_extension(path)
+
+    # Number of genes from the per-gene residual variance file (small)
+    m = Ref(0)
+    _scan_rows(joinpath(path, "base_residual_variance$ext"), delim, nothing) do row
+        m[] = length(row)
+        return nothing
+    end
+    m[] > 0 || error("No complete iteration in the output files in $path")
+    genelabels = _labels(genes, m[], "G", "genes")
+
+    edges = (regulator=String[], target=String[], type=Symbol[], pip=Float64[])
+    found = false
+    for (group, type) in ((:G, :gene), (:Q, :marker))
+        prior = _detect_prior(path, group, ext)
+        prior === nothing && continue
+        if prior !== SpikeSlab
+            @warn "Skipping the $type-gene effects in $path: their prior is $prior, " *
+                  "and the inclusion probability is only defined for SpikeSlab"
+            continue
+        end
+
+        # Non-zero counts per possible edge
+        file = joinpath(path, "$(group)_effects$ext")
+        counts, nrows = _nonzero_counts(file, delim)
+        nrows > 0 || error("No complete iteration in $file")
+        npred, r = divrem(length(counts), m[])
+        r == 0 || error("$file has $(length(counts)) values per iteration, " *
+                        "which is not a multiple of the $(m[]) genes")
+        predlabels = group === :G ? genelabels : _labels(markers, npred, "M", "markers")
+        group === :G && npred != m[] && error(
+            "$file has $(length(counts)) values per iteration, expected $(m[])^2")
+
+        _collect_edges!(edges, counts, nrows, npred, Float64(threshold),
+            type, predlabels, genelabels)
+        found = true
+    end
+    found || throw(ArgumentError(
+        "No effects with a spike-and-slab prior in $path, so no inclusion probabilities can be derived"))
+
+    # Strongest support first
+    order = sortperm(edges.pip; rev=true, alg=MergeSort)
+    edges = map(v -> v[order], edges)
+
+    # Optional file with the edge list
+    if outfile !== nothing
+        open(outfile, "w") do io
+            println(io, "regulator\ttarget\ttype\tpip")
+            for k in eachindex(edges.pip)
+                @printf(io, "%s\t%s\t%s\t%.10g\n", edges.regulator[k], edges.target[k],
+                    edges.type[k], edges.pip[k])
+            end
+        end
+    end
+
+    return edges
+end

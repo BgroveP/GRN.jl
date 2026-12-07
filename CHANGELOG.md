@@ -4,6 +4,17 @@
 
 ### Added
 
+- `summarize(path; threshold=0.5, genes, markers, outfile)` — reads an
+  output folder and returns the inferred regulatory network as an edge
+  list without effect sizes: a NamedTuple `(regulator, target, type, pip)`
+  with every gene-gene and marker-gene edge whose posterior inclusion
+  probability is above `threshold` (default 0.5, the median probability
+  model), sorted by decreasing PIP. Optional gene and marker names
+  (default `G1…`, `M1…`) and an optional tab-separated edge file. Effects
+  files are streamed with one `Int32` counter per possible edge, so
+  unfinished files can be used. Groups without a spike-and-slab prior are
+  skipped with a warning. Exported (`src/postanalysis.jl`, `src/GRN.jl`)
+
 - `grn(path, Y, M, chain; X, priors, outpath=path, overwrite=false)`, a
   method of `grn` with the output folder as first argument, continues an
   analysis from the last iteration stored in that folder.
@@ -69,6 +80,26 @@
   computation is adapted from the R package `posterior` (BSD-3-Clause);
   attribution and license text are in `THIRD_PARTY_NOTICES.md`
   (`src/diagnostics.jl`)
+- `rhat(x; kind=:rank)` — split R-hat of MCMC draws (vector, or iterations ×
+  chains matrix), following Vehtari et al. (2021), with the same kinds and
+  default as `MCMCChains.rhat` / `MCMCDiagnosticTools.rhat`: `:rank`
+  (maximum of bulk and tail, default), `:bulk` (rank-normalized), `:tail`
+  (folded around the median, then rank-normalized), and `:basic`. File
+  methods `rhat(path_or_paths, i)` as for `ess`. Agrees with
+  `MCMCDiagnosticTools.rhat` 0.3.20 to ≤ 2.2e-16 relative difference on the
+  tested cases (one to four chains, ties, heavy tails, odd lengths, chains
+  differing in location or scale) and with `MCMCChains.rhat` 8.0.0.
+  Returns `NaN` for non-finite draws, where MCMCDiagnosticTools ranks
+  `NaN` as a value. Implemented from the paper; exported
+  (`src/diagnostics.jl`, `src/GRN.jl`)
+- `ess(...; maxlag)` — optional limit on the autocorrelation lag (default
+  `typemax(Int)`, no limit, unchanged results). `maxlag=250` reproduces the
+  default of `MCMCDiagnosticTools.ess` and `MCMCChains.ess`: agrees with
+  `MCMCDiagnosticTools.ess(...; maxlag)` 0.3.20 to ≤ 5e-13 relative
+  difference over 240 cases (maxlag 1 to 100000, all kinds, 1 to 4 chains,
+  short and antithetic chains). Also on the file methods. The truncation
+  rule follows MCMCDiagnosticTools.jl (MIT); attribution and license text
+  in `THIRD_PARTY_NOTICES.md` (`src/diagnostics.jl`)
 - `THIRD_PARTY_NOTICES.md` for attribution and license texts of adapted
   third-party code, and a "Third-party code and licenses" section in
   `AGENTS.md` describing when and how to add entries (`AGENTS.md`,
