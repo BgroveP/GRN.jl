@@ -143,6 +143,9 @@ ess(["run1/G_pi.bin", "run2/G_pi.bin"], 4)        # two independent chains
 ess(preliminary_column("grn_example/G_effects.tsv.gz", 12) .!= 0; kind=:basic)  # inclusion indicator
 ```
 
+By default the autocorrelations are summed until they die out, as in Stan.
+`ess(...; maxlag = 250)` stops at lag 250 and reproduces `MCMCChains.ess`,
+which gives a higher, over-optimistic ESS for very slowly mixing chains.
 
 `rhat` computes the split R-hat, by default the rank-normalized version of
 Vehtari et al. (2021), the same as `MCMCChains.rhat`. Values below 1.01

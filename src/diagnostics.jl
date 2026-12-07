@@ -122,7 +122,7 @@ function _autocov(x::AbstractMatrix{Float64}, means::Vector{Float64}, t::Int)::F
 end
 
 """
-    _ess(x)
+    _ess(x, maxlag=typemax(Int))
 
 Effective sample size of the draws in `x` (iterations × chains), already
 split and transformed as wanted. Autocorrelations are combined over chains
@@ -131,8 +131,14 @@ with Geyer's initial monotone sequence. Returns `NaN` for fewer than 5
 iterations per chain, non-finite values, or constant draws.
 Autocovariances are computed only up to the truncation lag, so well-mixing
 chains are cheap.
+
+With a finite `maxlag`, the sum also stops at that lag (capped at `n - 4`),
+and the autocorrelation at the next even lag is added as the last half
+term, as `MCMCDiagnosticTools.ess(...; maxlag)` does.
 """
-function _ess(x::AbstractMatrix{Float64})::Float64
+# The maxlag truncation follows MCMCDiagnosticTools.jl (MIT),
+# https://github.com/TuringLang/MCMCDiagnosticTools.jl, v0.3.20, src/ess_rhat.jl
+function _ess(x::AbstractMatrix{Float64}, maxlag::Int=typemax(Int))::Float64
     n, m = size(x)
     (n < 5 || any(!isfinite, x)) && return NaN
     x1 = x[1]
@@ -151,9 +157,13 @@ function _ess(x::AbstractMatrix{Float64})::Float64
     rho_odd = 1.0 - (mean_var - _autocov(x, means, 1)) / var_plus
     rho[2] = rho_odd
 
-    # Geyer's initial positive sequence: stop when a pair of lags sums to < 0
+    # Geyer's initial positive sequence: stop when a pair of lags sums to < 0,
+    # or at the lag limit
+    capped = maxlag < typemax(Int)
+    L = capped ? min(maxlag, n - 4) : 0
     t = 0
-    while t < n - 5 && !isnan(rho_even + rho_odd) && rho_even + rho_odd > 0.0
+    while (capped ? t + 2 < L - 1 : t < n - 5) &&
+          !isnan(rho_even + rho_odd) && rho_even + rho_odd > 0.0
         t += 2
         rho_even = 1.0 - (mean_var - _autocov(x, means, t)) / var_plus
         rho_odd = 1.0 - (mean_var - _autocov(x, means, t + 1)) / var_plus
@@ -161,6 +171,12 @@ function _ess(x::AbstractMatrix{Float64})::Float64
             rho[t+1] = rho_even
             rho[t+2] = rho_odd
         end
+    end
+
+    # Stopped by the lag limit: the next even lag is the last half term
+    if capped && !isnan(rho_even + rho_odd) && rho_even + rho_odd > 0.0
+        t += 2
+        rho_even = L > 1 ? 1.0 - (mean_var - _autocov(x, means, t)) / var_plus : 0.0
     end
     max_t = t
     rho_even > 0.0 && (rho[max_t+1] = rho_even)
@@ -183,7 +199,7 @@ function _ess(x::AbstractMatrix{Float64})::Float64
 end
 
 """
-    ess(x; kind=:bulk)
+    ess(x; kind=:bulk, maxlag=typemax(Int))
 
 Effective sample size of MCMC draws: the number of independent draws that
 would estimate the posterior mean as precisely as the correlated draws in
@@ -204,6 +220,15 @@ the computation, so a chain that drifts gives a low ESS.
              describes the reliability of the 90% interval.
  - `:basic`: ESS of the draws without rank normalization.
 
+# Maximum lag
+By default the autocorrelations are summed until they die out (Geyer's
+initial positive sequence), as in Stan and the R package `posterior`. With
+`maxlag`, the sum also stops at that lag. `maxlag=250` reproduces the
+default of `MCMCDiagnosticTools.ess` and `MCMCChains.ess`. A limit gives a
+higher, over-optimistic ESS for chains whose autocorrelation lasts longer
+than `maxlag` iterations (e.g. 1.4× at autocorrelation 0.99 and 3.8× at
+0.999), and has no effect on chains that mix well.
+
 Returns `NaN` when the ESS is undefined: fewer than 10 iterations per chain
 (5 per split half), non-finite values, or constant draws (e.g. an effect
 that is zero in every iteration). For `:tail`, `NaN` is also returned when
@@ -211,45 +236,48 @@ an indicator is constant.
 
 Method: Vehtari et al. (2021), Bayesian Analysis 16(2), 667-718, as in Stan
 and the R package `posterior`. Results agree with
-`MCMCDiagnosticTools.ess(...; maxlag=typemax(Int))` to rounding error; that
-package by default truncates the autocorrelations at lag 250, which gives
-higher ESS for very slowly mixing chains.
+`MCMCDiagnosticTools.ess(...; maxlag)` to rounding error, for the same
+`maxlag` (`typemax(Int)` for the default here).
 
 # Example
 ```julia
 tr = preliminary_column("output/base_residual_variance.tsv.gz", 3)
 ess(tr)                  # bulk ESS
 ess(tr; kind=:tail)
+ess(tr; maxlag=250)      # as MCMCChains.ess
 
 # ESS of the inclusion indicator, which the PIP is the mean of
 w = preliminary_column("output/G_effects.tsv.gz", (7 - 1) * m + 2)
 ess(w .!= 0; kind=:basic)
 ```
 """
-function ess(x::AbstractMatrix{<:Real}; kind::Symbol=:bulk)::Float64
+function ess(x::AbstractMatrix{<:Real}; kind::Symbol=:bulk,
+    maxlag::Integer=typemax(Int))::Float64
     kind in (:bulk, :tail, :basic) || throw(ArgumentError(
         "kind must be :bulk, :tail, or :basic, got :$kind"))
+    maxlag > 0 || throw(ArgumentError("maxlag must be positive, got $maxlag"))
+    L = Int(min(maxlag, typemax(Int)))
     xf = Matrix{Float64}(x)
     (isempty(xf) || any(!isfinite, xf)) && return NaN
 
     # Ranks and quantiles use all draws, including a middle iteration that
     # the split drops for an odd number of iterations (as MCMCDiagnosticTools)
     if kind === :bulk
-        return _ess(_split_chains(_rank_normalize(xf)))
+        return _ess(_split_chains(_rank_normalize(xf)), L)
     elseif kind === :basic
-        return _ess(_split_chains(xf))
+        return _ess(_split_chains(xf), L)
     else
         xs = _split_chains(xf)
         q05, q95 = quantile(vec(xf), (0.05, 0.95))
-        return min(_ess(Float64.(xs .<= q05)), _ess(Float64.(xs .<= q95)))
+        return min(_ess(Float64.(xs .<= q05), L), _ess(Float64.(xs .<= q95), L))
     end
 end
 
-ess(x::AbstractVector{<:Real}; kind::Symbol=:bulk)::Float64 =
-    ess(reshape(x, :, 1); kind=kind)
+ess(x::AbstractVector{<:Real}; kind::Symbol=:bulk, maxlag::Integer=typemax(Int))::Float64 =
+    ess(reshape(x, :, 1); kind=kind, maxlag=maxlag)
 
 """
-    ess(paths, i; kind=:bulk, delim='\\t')
+    ess(paths, i; kind=:bulk, maxlag=typemax(Int), delim='\\t')
 
 Effective sample size of column `i` of one or more output files, read with
 `preliminary_column`, so files of a running analysis can be used. `paths`
@@ -268,18 +296,21 @@ ess(["run1/G_pi.bin", "run2/G_pi.bin", "run3/G_pi.bin"], 4)  # three chains
 ```
 """
 function ess(paths::AbstractVector{<:AbstractString}, i::AbstractVector{<:Integer};
-    kind::Symbol=:bulk, delim::Char='\t')::Vector{Float64}
+    kind::Symbol=:bulk, maxlag::Integer=typemax(Int), delim::Char='\t')::Vector{Float64}
     isempty(paths) && throw(ArgumentError("No files given"))
     traces = [preliminary_column(p, i; delim=delim) for p in paths]
     n = minimum(size(t, 1) for t in traces)
-    return [ess(reduce(hcat, (t[1:n, k] for t in traces)); kind=kind) for k in eachindex(i)]
+    return [ess(reduce(hcat, (t[1:n, k] for t in traces)); kind=kind, maxlag=maxlag)
+            for k in eachindex(i)]
 end
 
 ess(paths::AbstractVector{<:AbstractString}, i::Integer; kind::Symbol=:bulk,
-    delim::Char='\t')::Float64 = only(ess(paths, [i]; kind=kind, delim=delim))
+    maxlag::Integer=typemax(Int), delim::Char='\t')::Float64 =
+    only(ess(paths, [i]; kind=kind, maxlag=maxlag, delim=delim))
 
 ess(path::AbstractString, i::Union{Integer, AbstractVector{<:Integer}};
-    kind::Symbol=:bulk, delim::Char='\t') = ess([path], i; kind=kind, delim=delim)
+    kind::Symbol=:bulk, maxlag::Integer=typemax(Int), delim::Char='\t') =
+    ess([path], i; kind=kind, maxlag=maxlag, delim=delim)
 
 """
     _rhat(x)

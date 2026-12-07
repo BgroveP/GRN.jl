@@ -844,6 +844,21 @@ end
         @test ess(x; kind=:tail) ≈ 372.493765673391 rtol = 1e-10
         @test ess(x; kind=:basic) ≈ 131.37705984571465 rtol = 1e-10
 
+        # Lag limit: reference values from MCMCDiagnosticTools.ess(...; maxlag)
+        # (v0.3.20) on slowly mixing deterministic chains; maxlag=250 is the
+        # default of MCMCDiagnosticTools.ess and MCMCChains.ess
+        ts = 1:3001
+        s = hcat(sin.(0.004 .* ts) .+ 0.3 .* cos.(37.0 .* ts),
+            cos.(0.005 .* ts) .+ 0.3 .* sin.(41.0 .* ts))
+        @test ess(s; maxlag=250) ≈ 20.194857057094104 rtol = 1e-10
+        @test ess(s; kind=:tail, maxlag=250) ≈ 715.1838225128554 rtol = 1e-10
+        @test ess(s; kind=:basic, maxlag=250) ≈ 17.289704966037764 rtol = 1e-10
+        @test ess(s; maxlag=5) ≈ 884.250571352524 rtol = 1e-10
+        @test ess(s; kind=:tail, maxlag=5) ≈ 2196.2437533254597 rtol = 1e-10
+        @test ess(s; kind=:basic, maxlag=5) ≈ 814.262270913191 rtol = 1e-10
+        @test ess(s) < ess(s; maxlag=250)                # the limit is optimistic
+        @test ess(x; maxlag=10^6) == ess(x)              # no effect beyond the chain
+        @test_throws ArgumentError ess(x; maxlag=0)
 
         # Independent draws: ESS close to the number of draws
         rng = Xoshiro(21)
@@ -894,6 +909,7 @@ end
         @test ess(paths[1], 3) == ess(V[:, 3] .+ 1)
         @test ess(paths[1], [3, 5]; kind=:tail) == [ess(V[:, c] .+ 1; kind=:tail) for c in (3, 5)]
         @test ess(paths, 2) == ess(hcat(V[1:250, 2] .+ 1, V[1:250, 2] .+ 2))
+        @test ess(paths[1], 3; maxlag=3) == ess(V[:, 3] .+ 1; maxlag=3)
     end
 
     @testset "R-hat" begin

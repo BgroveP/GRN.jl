@@ -81,6 +81,14 @@
   Returns `NaN` for non-finite draws, where MCMCDiagnosticTools ranks
   `NaN` as a value. Implemented from the paper; exported
   (`src/diagnostics.jl`, `src/GRN.jl`)
+- `ess(...; maxlag)` — optional limit on the autocorrelation lag (default
+  `typemax(Int)`, no limit, unchanged results). `maxlag=250` reproduces the
+  default of `MCMCDiagnosticTools.ess` and `MCMCChains.ess`: agrees with
+  `MCMCDiagnosticTools.ess(...; maxlag)` 0.3.20 to ≤ 5e-13 relative
+  difference over 240 cases (maxlag 1 to 100000, all kinds, 1 to 4 chains,
+  short and antithetic chains). Also on the file methods. The truncation
+  rule follows MCMCDiagnosticTools.jl (MIT); attribution and license text
+  in `THIRD_PARTY_NOTICES.md` (`src/diagnostics.jl`)
 - `THIRD_PARTY_NOTICES.md` for attribution and license texts of adapted
   third-party code, and a "Third-party code and licenses" section in
   `AGENTS.md` describing when and how to add entries (`AGENTS.md`,

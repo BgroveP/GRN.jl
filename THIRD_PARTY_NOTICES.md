@@ -7,6 +7,47 @@ reproduced here as those licenses require.
 
 ---
 
+## MCMCDiagnosticTools.jl
+
+- **URL:** <https://github.com/TuringLang/MCMCDiagnosticTools.jl>
+- **Version:** 0.3.20
+- **License:** MIT
+- **Used in:** `src/diagnostics.jl` — the `maxlag` truncation of `_ess`
+  (stop the autocorrelation sum at `min(maxlag, n - 4)` and add the next
+  even lag as the last half term) follows `_ess_rhat` in `src/ess_rhat.jl`,
+  so that `ess(x; maxlag)` reproduces `MCMCDiagnosticTools.ess(x; maxlag)`.
+
+```
+MIT License
+
+Copyright (c) 2021 Brian J Smith, the Turing team and contributors:
+
+https://github.com/brian-j-smith/Mamba.jl/contributors
+https://github.com/TuringLang/MCMCChains.jl/contributors
+https://github.com/TuringLang/MCMCDiagnosticTools.jl/contributors
+https://turinglang.org/team/
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+---
+
 ## posterior (R package)
 
 - **URL:** <https://github.com/stan-dev/posterior>
