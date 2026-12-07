@@ -42,4 +42,5 @@ small output file (e.g. residual variances, fixed effects) into a matrix.
 
 `ess(x; kind=:bulk)` computes the effective sample size of a trace or of
 several chains (Vehtari et al. 2021), and `ess(paths, i)` does so directly
-from output files.
+from output files. `rhat(x; kind=:rank)` and `rhat(paths, i)` compute the
+split R-hat in the same way, matching `MCMCChains.rhat`.

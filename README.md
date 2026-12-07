@@ -143,5 +143,16 @@ ess(["run1/G_pi.bin", "run2/G_pi.bin"], 4)        # two independent chains
 ess(preliminary_column("grn_example/G_effects.tsv.gz", 12) .!= 0; kind=:basic)  # inclusion indicator
 ```
 
-`MCMCDiagnosticTools` also exports `ess`; if both packages are loaded, call
-`GRN.ess`.
+
+`rhat` computes the split R-hat, by default the rank-normalized version of
+Vehtari et al. (2021), the same as `MCMCChains.rhat`. Values below 1.01
+indicate convergence. R-hat is most informative across independent chains
+(runs with different seeds):
+
+```julia
+rhat(["run1/G_pi.tsv.gz", "run2/G_pi.tsv.gz"], 1:m)   # every gene's pi
+rhat("grn_example/base_residual_variance.tsv.gz", 3)   # one chain, split in half
+```
+
+`MCMCDiagnosticTools` and `MCMCChains` also export `ess` and `rhat`; if both
+packages are loaded, call `GRN.ess` and `GRN.rhat`.

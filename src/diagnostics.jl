@@ -280,3 +280,116 @@ ess(paths::AbstractVector{<:AbstractString}, i::Integer; kind::Symbol=:bulk,
 
 ess(path::AbstractString, i::Union{Integer, AbstractVector{<:Integer}};
     kind::Symbol=:bulk, delim::Char='\t') = ess([path], i; kind=kind, delim=delim)
+
+"""
+    _rhat(x)
+
+Potential scale reduction factor of the draws in `x` (iterations × chains),
+already split and transformed as wanted:
+`sqrt(((n - 1) / n * W + var(chain means)) / W)`, with `W` the mean of the
+within-chain variances. With one chain the between-chain term is zero.
+"""
+function _rhat(x::AbstractMatrix{Float64})::Float64
+    n, m = size(x)
+    means = vec(mean(x, dims=1))
+    W = mean(var(view(x, :, j); mean=means[j]) for j in 1:m)
+    var_plus = (n - 1) / n * W + (m > 1 ? var(means) : 0.0)
+    return sqrt(var_plus / W)
+end
+
+"""
+    _fold(x)
+
+Fold the draws around their median over all chains: `abs.(x .- median(x))`.
+R-hat of the folded draws measures differences in spread between chains,
+which is what the tail R-hat detects.
+"""
+function _fold(x::AbstractMatrix{Float64})::Matrix{Float64}
+    med = median(x)
+    return abs.(x .- med)
+end
+
+"""
+    rhat(x; kind=:rank)
+
+Split R-hat (potential scale reduction factor) of MCMC draws: compares the
+variance within chains to the variance between chains. Values close to 1
+indicate convergence; Vehtari et al. (2021) recommend `rhat < 1.01`.
+
+`x` is a vector (one chain) or a matrix with one column per chain
+(iterations × chains, equal lengths). The chains are split in half before
+the computation, so a single chain that drifts also gives a high R-hat.
+Several independent chains (different seeds) are much more informative than
+one.
+
+# Kinds
+ - `:rank`:  Maximum of the `:bulk` and `:tail` R-hat (default).
+ - `:bulk`:  R-hat of the rank-normalized draws. Robust to heavy tails and
+             to the many exact zeros of spike-and-slab effects; detects
+             chains that disagree about location.
+ - `:tail`:  R-hat of the draws folded around the median, then
+             rank-normalized; detects chains that disagree about spread.
+ - `:basic`: Split R-hat of the draws without rank normalization (Gelman et
+             al. 2013).
+
+Returns `NaN` when R-hat is undefined: fewer than 2 iterations per split
+chain, non-finite values, or constant draws (e.g. an effect that is zero in
+every iteration).
+
+Method: Vehtari, Gelman, Simpson, Carpenter and Bürkner (2021),
+"Rank-normalization, folding, and localization: An improved R-hat for
+assessing convergence of MCMC", Bayesian Analysis 16(2), 667-718. The kinds
+and their default match `MCMCDiagnosticTools.rhat` (used by `MCMCChains`),
+which ranks over all draws before splitting; results agree with it to
+rounding error.
+
+# Example
+```julia
+rhat(["run1/G_pi.tsv.gz", "run2/G_pi.tsv.gz"], 1:m)   # every gene's pi, two chains
+rhat(hcat(tr1, tr2); kind=:bulk)
+```
+"""
+function rhat(x::AbstractMatrix{<:Real}; kind::Symbol=:rank)::Float64
+    kind in (:rank, :bulk, :tail, :basic) || throw(ArgumentError(
+        "kind must be :rank, :bulk, :tail, or :basic, got :$kind"))
+    xf = Matrix{Float64}(x)
+    (size(xf, 1) < 4 || any(!isfinite, xf)) && return NaN
+
+    # Ranks and the median use all draws, including a middle iteration that
+    # the split drops for an odd number of iterations (as MCMCDiagnosticTools)
+    kind === :basic && return _rhat(_split_chains(xf))
+    bulk = kind === :tail ? NaN : _rhat(_split_chains(_rank_normalize(xf)))
+    kind === :bulk && return bulk
+    tail = _rhat(_split_chains(_rank_normalize(_fold(xf))))
+    kind === :tail && return tail
+    return (isnan(bulk) || isnan(tail)) ? NaN : max(bulk, tail)
+end
+
+rhat(x::AbstractVector{<:Real}; kind::Symbol=:rank)::Float64 =
+    rhat(reshape(x, :, 1); kind=kind)
+
+"""
+    rhat(paths, i; kind=:rank, delim='\\t')
+
+Split R-hat of column `i` of one or more output files, read with
+`preliminary_column`, so files of a running analysis can be used. `paths`
+is one file path (the chain is split in half), or a vector of paths to the
+same output file from independent runs (one chain each). Chains are
+truncated to the shortest one.
+
+`i` is an integer (returns a `Float64`) or a vector of integers (returns a
+`Vector{Float64}`, one R-hat per column, from one pass over each file).
+"""
+function rhat(paths::AbstractVector{<:AbstractString}, i::AbstractVector{<:Integer};
+    kind::Symbol=:rank, delim::Char='\t')::Vector{Float64}
+    isempty(paths) && throw(ArgumentError("No files given"))
+    traces = [preliminary_column(p, i; delim=delim) for p in paths]
+    n = minimum(size(t, 1) for t in traces)
+    return [rhat(reduce(hcat, (t[1:n, k] for t in traces)); kind=kind) for k in eachindex(i)]
+end
+
+rhat(paths::AbstractVector{<:AbstractString}, i::Integer; kind::Symbol=:rank,
+    delim::Char='\t')::Float64 = only(rhat(paths, [i]; kind=kind, delim=delim))
+
+rhat(path::AbstractString, i::Union{Integer, AbstractVector{<:Integer}};
+    kind::Symbol=:rank, delim::Char='\t') = rhat([path], i; kind=kind, delim=delim)

@@ -844,6 +844,7 @@ end
         @test ess(x; kind=:tail) ≈ 372.493765673391 rtol = 1e-10
         @test ess(x; kind=:basic) ≈ 131.37705984571465 rtol = 1e-10
 
+
         # Independent draws: ESS close to the number of draws
         rng = Xoshiro(21)
         iid = randn(rng, 4000, 4)
@@ -893,6 +894,76 @@ end
         @test ess(paths[1], 3) == ess(V[:, 3] .+ 1)
         @test ess(paths[1], [3, 5]; kind=:tail) == [ess(V[:, c] .+ 1; kind=:tail) for c in (3, 5)]
         @test ess(paths, 2) == ess(hcat(V[1:250, 2] .+ 1, V[1:250, 2] .+ 2))
+    end
+
+    @testset "R-hat" begin
+        # Reference values from MCMCDiagnosticTools.rhat (v0.3.20, the
+        # function behind MCMCChains.rhat) on deterministic inputs: two
+        # chains with ties at zero, and three chains of different scale
+        t = 1:301
+        x = hcat(sin.(0.3 .* t) .+ 0.5 .* cos.(37.0 .* t),
+            cos.(0.25 .* t) .+ 0.5 .* sin.(41.0 .* t) .+ 0.1)
+        x[x .< -0.6] .= 0.0
+        @test rhat(x) ≈ 0.9991656027271433 rtol = 1e-12
+        @test rhat(x; kind=:bulk) ≈ 0.9968853544984257 rtol = 1e-12
+        @test rhat(x; kind=:tail) ≈ 0.9991656027271433 rtol = 1e-12
+        @test rhat(x; kind=:basic) ≈ 0.9970978910512872 rtol = 1e-12
+        y = hcat(sin.(0.3 .* t) .+ 0.5 .* cos.(37.0 .* t),
+            3.0 .* (cos.(0.25 .* t) .+ 0.5 .* sin.(41.0 .* t)),
+            sin.(0.2 .* t) .+ 0.4)
+        @test rhat(y) ≈ 1.2277480864376 rtol = 1e-12
+        @test rhat(y; kind=:bulk) ≈ 1.0099454879328589 rtol = 1e-12
+        @test rhat(y; kind=:tail) ≈ 1.2277480864376 rtol = 1e-12
+        @test rhat(y; kind=:basic) ≈ 1.0079527916683324 rtol = 1e-12
+
+        # Independent draws: R-hat close to 1
+        rng = Xoshiro(22)
+        iid = randn(rng, 2000, 4)
+        @test all(k -> abs(rhat(iid; kind=k) - 1.0) < 0.01, (:rank, :bulk, :tail, :basic))
+
+        # Chains that disagree: location shows in bulk, spread in tail
+        shifted = hcat(randn(rng, 1000), randn(rng, 1000) .+ 1.0)
+        @test rhat(shifted; kind=:bulk) > 1.1
+        @test rhat(shifted; kind=:tail) < 1.02
+        spread = hcat(randn(rng, 1000), 4.0 .* randn(rng, 1000))
+        @test rhat(spread; kind=:bulk) < 1.02
+        @test rhat(spread; kind=:tail) > 1.1
+        @test rhat(spread) == rhat(spread; kind=:tail)
+
+        # Bulk R-hat is rank based: invariant to monotone transformations
+        # (tail R-hat is not, since folding around the median is not)
+        @test rhat(exp.(iid); kind=:bulk) ≈ rhat(iid; kind=:bulk)
+
+        # A single drifting chain has a high R-hat because the chain is split
+        drift = collect(range(0, 10, length=2000)) .+ 0.1 .* randn(rng, 2000)
+        @test rhat(drift) > 1.5
+
+        # Vector input, undefined cases
+        @test rhat(iid[:, 1]) == rhat(reshape(iid[:, 1], :, 1))
+        @test isnan(rhat(zeros(100, 2)))                 # constant
+        @test isnan(rhat(randn(rng, 3, 2)))              # too short
+        @test isnan(rhat([1.0 2.0; NaN 4.0; 5.0 7.0; 2.0 9.0; 3.0 3.0]))
+        @test_throws ArgumentError rhat(iid; kind=:foo)
+
+        # From files, one or several chains
+        testdir = mktempdir()
+        V = randn(rng, 300, 6)
+        paths = String[]
+        for (k, nr) in enumerate((300, 250))           # second chain is shorter
+            out = joinpath(testdir, "chain$k")
+            vals = zeros(6)
+            files = GRN.makeout(out, (x=vals,); compress=true, format=:tsv)
+            for r in 1:nr
+                vals .= V[r, :] .+ k
+                GRN.write_output(files[1])
+            end
+            GRN.close_outputs(files)
+            push!(paths, joinpath(out, "x.tsv.gz"))
+        end
+        @test rhat(paths[1], 3) ≈ rhat(V[:, 3] .+ 1) rtol = 1e-9
+        @test rhat(paths[1], [3, 5]; kind=:bulk) ≈
+              [rhat(V[:, c] .+ 1; kind=:bulk) for c in (3, 5)] rtol = 1e-9
+        @test rhat(paths, 2) ≈ rhat(hcat(V[1:250, 2] .+ 1, V[1:250, 2] .+ 2)) rtol = 1e-9
     end
 
     @testset "Continue an analysis" begin

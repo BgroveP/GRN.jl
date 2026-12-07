@@ -34,6 +34,6 @@ export grn, simulate
 export SpikeSlab, Ridge, Laplace
 export accuracy, posterior_mean, posterior_inclusion_probability, derive_indicator
 export read_binary, read_output, preliminary_posterior, preliminary_column
-export ess
+export ess, rhat
 
 end
