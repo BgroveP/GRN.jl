@@ -14,6 +14,10 @@
   files are streamed with one `Int32` counter per possible edge, so
   unfinished files can be used. Groups without a spike-and-slab prior are
   skipped with a warning. Exported (`src/postanalysis.jl`, `src/GRN.jl`)
+- README example for plotting the network from `summarize` with Graphs.jl
+  and GraphMakie.jl (whole network, and the neighbourhood of one gene), and
+  for exporting it to Cytoscape or Gephi. Tested with Graphs 1.15.0,
+  GraphMakie 0.6.6, CairoMakie 0.15.17; no new dependency (`README.md`)
 
 - `grn(path, Y, M, chain; X, priors, outpath=path, overwrite=false)`, a
   method of `grn` with the output folder as first argument, continues an
@@ -143,6 +147,17 @@
 
 ### Changed
 
+- Documentation build fixed: `docs/Project.toml` listed Documenter with a
+  wrong UUID, so the docs environment could not be installed and the
+  Documenter workflow failed on every run. `docs/make.jl` now checks only
+  exported docstrings (`checkdocs = :exports`), has a new API page
+  (`docs/src/api.md`, `@autodocs` of the exported names), and points to
+  the renamed repository `BgroveP/GRN.jl` (`docs/`)
+- `[compat]` entries for the standard libraries `LinearAlgebra`, `Printf`,
+  `Random`, and `Statistics` relaxed to `"1"`. They were `1.12.0`,
+  `1.11.0`, `1.11.0`, and `1.11.1`, which tied them to newer Julia
+  versions and made the package uninstallable on Julia 1.10 and 1.11,
+  despite `julia = "1.10.10"` (`Project.toml`)
 - `grn()` setup and sampling loop moved into `_setup` and `_run_chain!`,
   shared by new and continued analyses; behavior unchanged (`src/estimate.jl`)
 - **Breaking:** `X` can no longer be `nothing` in `grn()` and

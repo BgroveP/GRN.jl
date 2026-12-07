@@ -118,6 +118,51 @@ net = summarize("grn_example"; threshold = 0.9, genes = genenames, markers = snp
 Genes and markers are named `G1`, `G2`, … and `M1`, `M2`, … unless names are
 given. The files are streamed, so this also works on a running analysis.
 
+#### Plotting the network
+
+The edge list can be drawn with [Graphs.jl](https://github.com/JuliaGraphs/Graphs.jl)
+and [GraphMakie.jl](https://github.com/MakieOrg/GraphMakie.jl). These are not
+dependencies of GRN.jl; install them in your own environment
+(`] add Graphs GraphMakie CairoMakie`).
+
+```julia
+using GRN, Graphs, GraphMakie, CairoMakie
+
+net = summarize("grn_example"; threshold = 0.9)
+
+# Nodes: every gene or marker in an edge, numbered 1, 2, ...
+nodes = unique(vcat(net.regulator, net.target))
+id = Dict(name => i for (i, name) in enumerate(nodes))
+
+g = SimpleDiGraph(length(nodes))
+for (r, t) in zip(net.regulator, net.target)
+    add_edge!(g, id[r], id[t])
+end
+
+# Markers in orange, genes in blue
+markerset = Set(net.regulator[net.type .=== :marker])
+colors = [n in markerset ? :orange : :steelblue for n in nodes]
+
+fig, ax, p = graphplot(g; nlabels = nodes, node_color = colors, arrow_show = true)
+hidedecorations!(ax); hidespines!(ax)
+save("network.png", fig)
+```
+
+A network of thousands of genes is unreadable as one picture. Plot part of
+it, for example the regulators and targets of one gene:
+
+```julia
+v = id["G3"]
+sub, vmap = induced_subgraph(g, neighborhood(g, v, 1; dir = :both))
+fig, ax, p = graphplot(sub; nlabels = nodes[vmap], node_color = colors[vmap], arrow_show = true)
+hidedecorations!(ax); hidespines!(ax)
+```
+
+To browse the whole network interactively, write it with
+`summarize(...; outfile = "network.tsv")` and import the file into
+[Cytoscape](https://cytoscape.org) (File → Import → Network from File) or
+[Gephi](https://gephi.org).
+
 ### Preliminary results
 
 `preliminary_posterior` summarizes an output file while the analysis is still

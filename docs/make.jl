@@ -5,8 +5,9 @@ makedocs(
     sitename = "GRN",
     modules = [GRN],
     format = Documenter.HTML(),
-    pages = ["Home" => "index.md"],
-    repo = "github.com/BgroveP/GRN/blob/{commit}{path}#{line}",
+    pages = ["Home" => "index.md", "API" => "api.md"],
+    checkdocs = :exports,
+    repo = Remotes.GitHub("BgroveP", "GRN.jl"),
 )
 
-deploydocs(repo = "github.com/BgroveP/GRN.git", push_preview = true)
+deploydocs(repo = "github.com/BgroveP/GRN.jl.git", push_preview = true)
